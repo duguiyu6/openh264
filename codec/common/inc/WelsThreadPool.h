@@ -63,6 +63,11 @@ class  CWelsThreadPool : public CWelsThread, public IWelsTaskThreadSink {
 
   static bool IsReferenced();
 
+  // Create a pool that belongs to the caller only, with iThreadNum threads of its own.
+  // It is independent of the shared pool that AddReference() returns.
+  // Returns NULL on failure. Release it with RemoveInstance() as well.
+  static CWelsThreadPool* CreateInstance (int32_t iThreadNum);
+
   //IWelsTaskThreadSink
   virtual WELS_THREAD_ERROR_CODE OnTaskStart (CWelsTaskThread* pThread,  IWelsTask* pTask);
   virtual WELS_THREAD_ERROR_CODE OnTaskStop (CWelsTaskThread* pThread,  IWelsTask* pTask);
@@ -72,7 +77,7 @@ class  CWelsThreadPool : public CWelsThread, public IWelsTaskThreadSink {
 
   WELS_THREAD_ERROR_CODE  QueueTask (IWelsTask* pTask);
   int32_t        GetThreadNum() const {
-    return m_iMaxThreadNum;
+    return m_iThreadNum;
   }
 
 
@@ -102,6 +107,9 @@ class  CWelsThreadPool : public CWelsThread, public IWelsTaskThreadSink {
   static int32_t   m_iRefCount;
   static int32_t   m_iMaxThreadNum;
   static CWelsThreadPool* m_pThreadPoolSelf;
+
+  int32_t          m_iThreadNum;
+  bool             m_bShared; // true: the shared pool from AddReference(), false: from CreateInstance()
 
   CWelsNonDuplicatedList<IWelsTask>* m_cWaitedTasks;
   CWelsNonDuplicatedList<CWelsTaskThread>* m_cIdleThreads;

@@ -107,6 +107,64 @@ TEST (CThreadPoolTest, CThreadPoolTestMulti) {
   EXPECT_FALSE (CWelsThreadPool::IsReferenced());
 }
 
+// A pool made by CreateInstance() belongs to its creator: each has its own thread number,
+// and releasing it leaves the shared pool and the other pools alone.
+TEST (CThreadPoolTest, CThreadPoolTestOwnedInstance) {
+  EXPECT_EQ (0, CWelsThreadPool::SetThreadNum (8));
+  CWelsThreadPool* pShared = CWelsThreadPool::AddReference();
+  ASSERT_TRUE (pShared != NULL);
+
+  CWelsThreadPool* pPoolA = CWelsThreadPool::CreateInstance (2);
+  CWelsThreadPool* pPoolB = CWelsThreadPool::CreateInstance (3);
+  CWelsThreadPool* pPoolC = CWelsThreadPool::CreateInstance (0);
+  ASSERT_TRUE (pPoolA != NULL);
+  ASSERT_TRUE (pPoolB != NULL);
+  ASSERT_TRUE (pPoolC != NULL);
+  EXPECT_TRUE (pPoolA != pPoolB);
+  EXPECT_TRUE (pPoolA != pShared);
+  EXPECT_EQ (2, pPoolA->GetThreadNum());
+  EXPECT_EQ (3, pPoolB->GetThreadNum());
+  EXPECT_EQ (1, pPoolC->GetThreadNum());
+  EXPECT_EQ (8, pShared->GetThreadNum());
+
+  CWelsThreadPool* aPools[3] = { pPoolA, pPoolB, pShared };
+  CThreadPoolTest aSinks[3];
+  CSimpleTask* aTasks[3][TEST_TASK_NUM];
+  int32_t i, j;
+  for (j = 0; j < 3; j++) {
+    for (i = 0; i < TEST_TASK_NUM; i++) {
+      aTasks[j][i] = new CSimpleTask (&aSinks[j]);
+    }
+  }
+  for (i = 0; i < TEST_TASK_NUM; i++) {
+    for (j = 0; j < 3; j++) {
+      aPools[j]->QueueTask (aTasks[j][i]);
+    }
+  }
+  for (j = 0; j < 3; j++) {
+    while (aSinks[j].GetTaskCount() < TEST_TASK_NUM) {
+      WelsSleep (1);
+    }
+  }
+
+  pPoolA->RemoveInstance();
+  pPoolC->RemoveInstance();
+  EXPECT_TRUE (CWelsThreadPool::IsReferenced());
+  EXPECT_EQ (3, pPoolB->GetThreadNum());
+  EXPECT_EQ (8, pShared->GetThreadNum());
+
+  pShared->RemoveInstance();
+  EXPECT_FALSE (CWelsThreadPool::IsReferenced());
+  EXPECT_EQ (3, pPoolB->GetThreadNum());
+  pPoolB->RemoveInstance();
+
+  for (j = 0; j < 3; j++) {
+    for (i = 0; i < TEST_TASK_NUM; i++) {
+      delete aTasks[j][i];
+    }
+  }
+}
+
 class CThreadPoolTestFixture : public ::testing::Test {
  protected:
   virtual void SetUp() { WelsThreadPoolTestUtil::SetupSignalHandler(); }

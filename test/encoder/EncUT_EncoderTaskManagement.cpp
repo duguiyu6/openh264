@@ -47,3 +47,37 @@ TEST (EncoderTaskManagement, CWelsTaskManageMultiD) {
 
   delete pTaskManage;
 }
+
+// Each task manager has a thread pool of its own: the thread number follows its own
+// iMultipleThreadIdc whatever the others use, and releasing one leaves the others working.
+TEST (EncoderTaskManagement, CWelsTaskManageOwnThreadPool) {
+  sWelsEncCtx sCtxA, sCtxB;
+  SWelsSvcCodingParam sParamA, sParamB;
+
+  sCtxA.pSvcParam = &sParamA;
+  sParamA.iMultipleThreadIdc = 2;
+  sCtxA.iMaxSliceCount = 35;
+  sCtxB.pSvcParam = &sParamB;
+  sParamB.iMultipleThreadIdc = 4;
+  sCtxB.iMaxSliceCount = 35;
+
+  IWelsTaskManage* pTaskManageA = IWelsTaskManage::CreateTaskManage (&sCtxA, 1, false);
+  ASSERT_TRUE (NULL != pTaskManageA);
+  IWelsTaskManage* pTaskManageB = IWelsTaskManage::CreateTaskManage (&sCtxB, 1, false);
+  ASSERT_TRUE (NULL != pTaskManageB);
+
+  EXPECT_EQ (2, pTaskManageA->GetThreadPoolThreadNum());
+  EXPECT_EQ (4, pTaskManageB->GetThreadPoolThreadNum());
+
+  delete pTaskManageA;
+  EXPECT_EQ (4, pTaskManageB->GetThreadPoolThreadNum());
+
+  sParamA.iMultipleThreadIdc = 3;
+  pTaskManageA = IWelsTaskManage::CreateTaskManage (&sCtxA, 1, false);
+  ASSERT_TRUE (NULL != pTaskManageA);
+  EXPECT_EQ (3, pTaskManageA->GetThreadPoolThreadNum());
+  EXPECT_EQ (4, pTaskManageB->GetThreadPoolThreadNum());
+
+  delete pTaskManageB;
+  delete pTaskManageA;
+}

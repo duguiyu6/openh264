@@ -57,13 +57,14 @@ int32_t CWelsThreadPool::m_iMaxThreadNum = DEFAULT_THREAD_NUM;
 CWelsThreadPool* CWelsThreadPool::m_pThreadPoolSelf = NULL;
 
 CWelsThreadPool::CWelsThreadPool() :
+  m_iThreadNum (DEFAULT_THREAD_NUM), m_bShared (false),
   m_cWaitedTasks (NULL), m_cIdleThreads (NULL), m_cBusyThreads (NULL) {
 }
 
 
 CWelsThreadPool::~CWelsThreadPool() {
   //fprintf(stdout, "CWelsThreadPool::~CWelsThreadPool: delete %x, %x, %x\n", m_cWaitedTasks, m_cIdleThreads, m_cBusyThreads);
-  if (0 != m_iRefCount) {
+  if (m_bShared && 0 != m_iRefCount) {
     m_iRefCount = 0;
     Uninit();
   }
@@ -91,9 +92,11 @@ CWelsThreadPool* CWelsThreadPool::AddReference() {
     if (!m_pThreadPoolSelf) {
       return NULL;
     }
+    m_pThreadPoolSelf->m_bShared = true;
   }
 
   if (m_iRefCount == 0) {
+    m_pThreadPoolSelf->m_iThreadNum = m_iMaxThreadNum;
     if (WELS_THREAD_ERROR_OK != m_pThreadPoolSelf->Init()) {
       m_pThreadPoolSelf->Uninit();
       delete m_pThreadPoolSelf;
@@ -110,6 +113,12 @@ CWelsThreadPool* CWelsThreadPool::AddReference() {
 }
 
 void CWelsThreadPool::RemoveInstance() {
+  if (!m_bShared) {
+    Uninit();
+    delete this;
+    return;
+  }
+
   CWelsAutoLock  cLock (GetInitLock());
   //fprintf(stdout, "m_iRefCount=%d\n", m_iRefCount);
   -- m_iRefCount;
@@ -128,6 +137,21 @@ void CWelsThreadPool::RemoveInstance() {
 bool CWelsThreadPool::IsReferenced() {
   CWelsAutoLock  cLock (GetInitLock());
   return (m_iRefCount > 0);
+}
+
+CWelsThreadPool* CWelsThreadPool::CreateInstance (int32_t iThreadNum) {
+  CWelsThreadPool* pThreadPool = new CWelsThreadPool();
+  if (NULL == pThreadPool) {
+    return NULL;
+  }
+
+  pThreadPool->m_iThreadNum = (iThreadNum > 0) ? iThreadNum : 1;
+  if (WELS_THREAD_ERROR_OK != pThreadPool->Init()) {
+    pThreadPool->Uninit();
+    delete pThreadPool;
+    return NULL;
+  }
+  return pThreadPool;
 }
 
 
@@ -171,7 +195,7 @@ WELS_THREAD_ERROR_CODE CWelsThreadPool::Init() {
     return WELS_THREAD_ERROR_GENERAL;
   }
 
-  for (int32_t i = 0; i < m_iMaxThreadNum; i++) {
+  for (int32_t i = 0; i < m_iThreadNum; i++) {
     if (WELS_THREAD_ERROR_OK != CreateIdleThread()) {
       return WELS_THREAD_ERROR_GENERAL;
     }
@@ -194,7 +218,7 @@ WELS_THREAD_ERROR_CODE CWelsThreadPool::StopAllRunning() {
     WelsSleep (10);
   }
 
-  if (GetIdleThreadNum() != m_iMaxThreadNum) {
+  if (GetIdleThreadNum() != m_iThreadNum) {
     iReturn = WELS_THREAD_ERROR_GENERAL;
   }
 

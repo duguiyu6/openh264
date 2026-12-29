@@ -813,3 +813,73 @@ TEST_F(EncoderInitTest, PerFramePsnr) {
     EXPECT_LE(info.sLayerInfo[0].rPsnr[i], 99.99f) << "component " << i;
   }
 }
+
+// Two encoders in one process with different thread numbers. Each has a thread
+// pool of its own, so both keep encoding with their own slice threads, and
+// closing one of them must not disturb the other.
+TEST_F(EncoderInitTest, MultipleEncodersDifferentThreadNum) {
+  const int kWidth = 640;
+  const int kHeight = 480;
+  const int kThreadNum[2] = {2, 4};
+  ISVCEncoder* encoders[2] = {encoder_, NULL};
+  ASSERT_EQ(0, WelsCreateSVCEncoder(&encoders[1]));
+  ASSERT_TRUE(encoders[1] != NULL);
+
+  for (int i = 0; i < 2; ++i) {
+    SEncParamExt param;
+    encoders[i]->GetDefaultParams(&param);
+    param.iUsageType = CAMERA_VIDEO_REAL_TIME;
+    param.iPicWidth = kWidth;
+    param.iPicHeight = kHeight;
+    param.fMaxFrameRate = 30.0f;
+    param.iSpatialLayerNum = 1;
+    param.iMultipleThreadIdc = kThreadNum[i];
+    param.iRCMode = RC_OFF_MODE;
+    param.sSpatialLayers[0].iVideoWidth = kWidth;
+    param.sSpatialLayers[0].iVideoHeight = kHeight;
+    param.sSpatialLayers[0].fFrameRate = param.fMaxFrameRate;
+    param.sSpatialLayers[0].sSliceArgument.uiSliceMode = SM_FIXEDSLCNUM_SLICE;
+    param.sSpatialLayers[0].sSliceArgument.uiSliceNum = 4;
+    param.sSpatialLayers[0].iDLayerQp = 28;
+    ASSERT_EQ(0, encoders[i]->InitializeExt(&param));
+  }
+
+  int frameSize = kWidth * kHeight * 3 / 2;
+  BufferedData buf;
+  buf.SetLength(frameSize);
+  ASSERT_EQ(buf.Length(), (size_t)frameSize);
+
+  SSourcePicture pic;
+  memset(&pic, 0, sizeof(SSourcePicture));
+  pic.iPicWidth = kWidth;
+  pic.iPicHeight = kHeight;
+  pic.iColorFormat = videoFormatI420;
+  pic.iStride[0] = kWidth;
+  pic.iStride[1] = pic.iStride[2] = kWidth >> 1;
+  pic.pData[0] = buf.data();
+  pic.pData[1] = pic.pData[0] + kWidth * kHeight;
+  pic.pData[2] = pic.pData[1] + (kWidth * kHeight >> 2);
+  GeneratePattern(pic.pData[0], pic.iStride[0], pic.pData[1], pic.iStride[1],
+                  pic.pData[2], pic.iStride[2], kWidth, kHeight);
+
+  for (int frame = 0; frame < 6; ++frame) {
+    // the second encoder is closed halfway
+    if (frame == 3) {
+      ASSERT_EQ(0, encoders[1]->Uninitialize());
+      WelsDestroySVCEncoder(encoders[1]);
+      encoders[1] = NULL;
+    }
+    pic.uiTimeStamp = frame * 33;
+    pic.pData[0][frame] ^= 0x55;
+    for (int i = 0; i < 2; ++i) {
+      if (encoders[i] == NULL) {
+        continue;
+      }
+      SFrameBSInfo info;
+      memset(&info, 0, sizeof(SFrameBSInfo));
+      ASSERT_EQ(0, encoders[i]->EncodeFrame(&pic, &info)) << "encoder " << i << " frame " << frame;
+      ASSERT_GT(info.iLayerNum, 0);
+      EXPECT_EQ(4, info.sLayerInfo[info.iLayerNum - 1].iNalCount) << "encoder " << i << " frame " << frame;
+    }
+  }
+}
