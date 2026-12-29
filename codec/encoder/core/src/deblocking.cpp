@@ -653,11 +653,10 @@ void DeblockingMbAvcbase (SWelsFuncPtrList* pFunc, SMB* pCurMb, SDeblockingFilte
   }
 }
 
-void  DeblockingFilterFrameAvcbase (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc) {
+// deblock MB rows [iRowStart, iRowEnd) in the same raster order as the whole frame filter
+void  DeblockingFilterRowsAvcbase (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc, int32_t iRowStart, int32_t iRowEnd) {
   int32_t i, j;
   const int32_t kiMbWidth   = pCurDq->iMbWidth;
-  const int32_t kiMbHeight  = pCurDq->iMbHeight;
-  SMB* pCurrentMbBlock      = pCurDq->sMbDataP;
   SSliceHeaderExt* sSliceHeaderExt = &pCurDq->ppSliceInLayer[0]->sSliceHeaderExt;
   SDeblockingFilter pFilter;
 
@@ -676,7 +675,10 @@ void  DeblockingFilterFrameAvcbase (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc) {
 
   pFilter.iMbStride = kiMbWidth;
 
-  for (j = 0; j < kiMbHeight; ++j) {
+  iRowStart = WELS_MAX (iRowStart, 0);
+  iRowEnd   = WELS_MIN (iRowEnd, pCurDq->iMbHeight);
+  for (j = iRowStart; j < iRowEnd; ++j) {
+    SMB* pCurrentMbBlock = pCurDq->sMbDataP + j * kiMbWidth;
     pFilter.pCsData[0] = pCurDq->pDecPic->pData[0] + ((j * pFilter.iCsStride[0]) << 4);
     pFilter.pCsData[1] = pCurDq->pDecPic->pData[1] + ((j * pFilter.iCsStride[1]) << 3);
     pFilter.pCsData[2] = pCurDq->pDecPic->pData[2] + ((j * pFilter.iCsStride[2]) << 3);
@@ -741,12 +743,32 @@ void DeblockingFilterSliceAvcbase (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc, SS
 void DeblockingFilterSliceAvcbaseNull (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc, SSlice* pSlice) {
 }
 
+void  DeblockingFilterFrameAvcbase (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc) {
+  DeblockingFilterRowsAvcbase (pCurDq, pFunc, 0, pCurDq->iMbHeight);
+}
+
+// Called after each MB in the MB loop. When the last MB of row r is done, row r-1 is deblocked.
+// One row behind is required: intra prediction of row r reads the unfiltered bottom pixels of row r-1.
+void  InLoopDeblockAfterMb (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc, const SMB* pCurMb) {
+  if (!pCurDq->bInLoopDeblock)
+    return;
+  if (pCurMb->iMbX != pCurDq->iMbWidth - 1 || pCurMb->iMbY < 1)
+    return;
+  if (pCurDq->iInLoopDeblockedRows != pCurMb->iMbY - 1)
+    return;
+  DeblockingFilterRowsAvcbase (pCurDq, pFunc, pCurMb->iMbY - 1, pCurMb->iMbY);
+  pCurDq->iInLoopDeblockedRows = pCurMb->iMbY;
+}
+
 void PerformDeblockingFilter (sWelsEncCtx* pEnc) {
   SDqLayer* pCurLayer = pEnc->pCurDqLayer;
   SSlice* pSlice      = NULL;
 
   if (pCurLayer->iLoopFilterDisableIdc == 0) {
-    DeblockingFilterFrameAvcbase (pCurLayer, pEnc->pFuncList);
+    // rows already done inside the MB loop are skipped
+    const int32_t kiStartRow = pCurLayer->bInLoopDeblock ? pCurLayer->iInLoopDeblockedRows : 0;
+    DeblockingFilterRowsAvcbase (pCurLayer, pEnc->pFuncList, kiStartRow, pCurLayer->iMbHeight);
+    pCurLayer->bInLoopDeblock = false;
   } else if (pCurLayer->iLoopFilterDisableIdc == 2) {
     int32_t iSliceCount = 0;
     int32_t iSliceIdx   = 0;

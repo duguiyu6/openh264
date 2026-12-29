@@ -106,6 +106,8 @@ uint8_t                 uiDisableInterLayerDeblockingFilterIdc;
 int8_t                  iInterLayerSliceAlphaC0Offset;
 int8_t                  iInterLayerSliceBetaOffset;
 bool                    bDeblockingParallelFlag; //parallel_deblocking_flag
+bool                    bInLoopDeblock;          // single slice: deblock one MB row behind inside the MB loop
+int32_t                 iInLoopDeblockedRows;    // MB rows already deblocked, counted from row 0
 
 SPicture*               pRefPic;        // reference picture pointer
 SPicture*               pDecPic;        // reconstruction picture pointer for layer

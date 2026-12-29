@@ -82,6 +82,8 @@ void WelsBlockFuncInit (PSetNoneZeroCountZeroFunc* pfSetNZCZero,  int32_t iCpu);
 void PerformDeblockingFilter (sWelsEncCtx* pEnc);
 
 void DeblockingFilterFrameAvcbase (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc);
+void DeblockingFilterRowsAvcbase (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc, int32_t iRowStart, int32_t iRowEnd);
+void InLoopDeblockAfterMb (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc, const SMB* pCurMb);
 
 void DeblockingFilterSliceAvcbase (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc, SSlice* pSlice);
 void DeblockingFilterSliceAvcbaseNull (SDqLayer* pCurDq, SWelsFuncPtrList* pFunc, SSlice* pSlice);

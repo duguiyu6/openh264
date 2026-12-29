@@ -3634,6 +3634,8 @@ int32_t WelsEncoderEncodeExt (sWelsEncCtx* pCtx, SFrameBSInfo* pFbi, const SSour
     pCtx->pDecPic->iFramePoc    = pParamInternal->iPOC;
 
     WelsInitCurrentLayer (pCtx, iCurWidth, iCurHeight);
+    pCtx->pCurDqLayer->bInLoopDeblock = false;
+    pCtx->pCurDqLayer->iInLoopDeblockedRows = 0;
 
     pCtx->pReferenceStrategy->MarkPic();
     if (!pCtx->pReferenceStrategy->BuildRefList (pParamInternal->iPOC, 0)) {
@@ -3662,6 +3664,15 @@ int32_t WelsEncoderEncodeExt (sWelsEncCtx* pCtx, SFrameBSInfo* pFbi, const SSour
 
     //TODO Complexity Calculation here for screen content
     iLayerSize = 0;
+    // whether the reconstructed picture of this frame goes through the deblocking filter here
+    const bool kbDeblockFrame = (!pCtx->pCurDqLayer->bDeblockingParallelFlag)
+#if !defined(ENABLE_FRAME_DUMP)
+                                && ((eNalRefIdc != NRI_PRI_LOWEST)
+                                    && (pSvcParam->sDependencyLayers[iCurDid].iHighestTemporalId == 0
+                                        || iCurTid < pSvcParam->sDependencyLayers[iCurDid].iHighestTemporalId))
+#endif//!ENABLE_FRAME_DUMP
+                                ;
+
     if (SM_SINGLE_SLICE == pParam->sSliceArgument.uiSliceMode) { // only one slice within a sQualityStat layer
       int32_t iSliceSize   = 0;
       int32_t iPayloadSize = 0;
@@ -3679,6 +3690,9 @@ int32_t WelsEncoderEncodeExt (sWelsEncCtx* pCtx, SFrameBSInfo* pFbi, const SSour
       assert (0 == (int) pCurSlice->iSliceIdx);
       pCtx->iEncoderError   = SetSliceBoundaryInfo (pCtx->pCurDqLayer, pCurSlice, 0);
       WELS_VERIFY_RETURN_IFNEQ (pCtx->iEncoderError, ENC_RETURN_SUCCESS)
+
+      // single slice: deblock inside the MB loop, while the MB data is still in cache
+      pCtx->pCurDqLayer->bInLoopDeblock = kbDeblockFrame && (0 == pCtx->pCurDqLayer->iLoopFilterDisableIdc);
 
       pCtx->iEncoderError   = WelsCodeOneSlice (pCtx, pCurSlice, eNalType);
       WELS_VERIFY_RETURN_IFNEQ (pCtx->iEncoderError, ENC_RETURN_SUCCESS)
@@ -3879,14 +3893,7 @@ int32_t WelsEncoderEncodeExt (sWelsEncCtx* pCtx, SFrameBSInfo* pFbi, const SSour
     }
 
     // deblocking filter
-    if (
-      (!pCtx->pCurDqLayer->bDeblockingParallelFlag) &&
-#if !defined(ENABLE_FRAME_DUMP)
-      ((eNalRefIdc != NRI_PRI_LOWEST) && (pSvcParam->sDependencyLayers[iCurDid].iHighestTemporalId == 0
-                                          || iCurTid < pSvcParam->sDependencyLayers[iCurDid].iHighestTemporalId)) &&
-#endif//!ENABLE_FRAME_DUMP
-      true
-    ) {
+    if (kbDeblockFrame) {
       PerformDeblockingFilter (pCtx);
     }
 

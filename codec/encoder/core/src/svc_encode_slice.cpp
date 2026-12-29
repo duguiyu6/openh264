@@ -40,6 +40,7 @@
 
 #include "ls_defines.h"
 #include "svc_encode_slice.h"
+#include "deblocking.h"
 #include "svc_enc_golomb.h"
 #include "svc_base_layer_md.h"
 #include "svc_encode_mb.h"
@@ -586,6 +587,7 @@ TRY_REENCODING:
 
     pEncCtx->pFuncList->pfMdBackgroundInfoUpdate (pCurLayer, pCurMb, pMbCache->bCollocatedPredFlag, I_SLICE);
     pEncCtx->pFuncList->pfRc.pfWelsRcMbInfoUpdate (pEncCtx, pCurMb, sMd.iCostLuma, pSlice);
+    InLoopDeblockAfterMb (pCurLayer, pEncCtx->pFuncList, pCurMb);
 
     ++iNumMbCoded;
     iNextMbIdx = WelsGetNextMbOfSlice (pCurLayer, iCurMbIdx);
@@ -1884,6 +1886,7 @@ TRY_REENCODING:
 
     //step (8): update status and other parameters
     pEncCtx->pFuncList->pfRc.pfWelsRcMbInfoUpdate (pEncCtx, pCurMb, pMd->iCostLuma, pSlice);
+    InLoopDeblockAfterMb (pCurLayer, pEncCtx->pFuncList, pCurMb);
 
     /*judge if all pMb in cur pSlice has been encoded*/
     ++ iNumMbCoded;
