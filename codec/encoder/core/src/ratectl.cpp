@@ -465,6 +465,24 @@ void RcCalculateIdrQp (sWelsEncCtx* pEncCtx) {
   }
 
   pWelsSvcRc->iInitialQp = WELS_CLIP3 (pWelsSvcRc->iInitialQp, iMinQp, iMaxQp);
+  // Caller-supplied IDR QP offset and range. When none of them is set this block is skipped and
+  // the behavior is the same as upstream.
+  const int32_t kiIdrMinQp = pEncCtx->pSvcParam->iIdrMinQp;
+  const int32_t kiIdrMaxQp = pEncCtx->pSvcParam->iIdrMaxQp;
+  const int32_t kiIdrQpDelta = pEncCtx->pSvcParam->iIdrQpDelta;
+  if (kiIdrMinQp > 0 || kiIdrMaxQp > 0 || kiIdrQpDelta != 0) {
+    // a bound that is not set falls back to the encoder-wide QP range, so that the offset is not
+    // cancelled by the built-in bpp table range
+    iMinQp = (kiIdrMinQp > 0) ? kiIdrMinQp : pWelsSvcRc->iMinQp;
+    iMaxQp = (kiIdrMaxQp > 0) ? kiIdrMaxQp : pWelsSvcRc->iMaxQp;
+    if (iMinQp > iMaxQp) { // only one bound is set and it is beyond the encoder-wide range: the set one wins
+      if (kiIdrMinQp > 0)
+        iMaxQp = iMinQp;
+      else
+        iMinQp = iMaxQp;
+    }
+    pWelsSvcRc->iInitialQp = WELS_CLIP3 (pWelsSvcRc->iInitialQp + kiIdrQpDelta, iMinQp, iMaxQp);
+  }
   pEncCtx->iGlobalQp = pWelsSvcRc->iInitialQp;
   pWelsSvcRc->iQStep = RcConvertQp2QStep (pEncCtx->iGlobalQp);
   pWelsSvcRc->iLastCalculatedQScale = pEncCtx->iGlobalQp;

@@ -388,6 +388,18 @@ int32_t ParamValidation (SLogContext* pLogCtx, SWelsSvcCodingParam* pCfg) {
     }
     pCfg->iMinQp = WELS_CLIP3 (pCfg->iMinQp, GOM_MIN_QP_MODE, QP_MAX_VALUE);
     pCfg->iMaxQp = WELS_CLIP3 (pCfg->iMaxQp, pCfg->iMinQp, QP_MAX_VALUE);
+    // IDR QP range and offset: 0 means not set, rate control keeps its built-in behavior
+    if (pCfg->iIdrMinQp < 0 || pCfg->iIdrMinQp > QP_MAX_VALUE || pCfg->iIdrMaxQp < 0 || pCfg->iIdrMaxQp > QP_MAX_VALUE
+        || (pCfg->iIdrMinQp > 0 && pCfg->iIdrMaxQp > 0 && pCfg->iIdrMinQp > pCfg->iIdrMaxQp)) {
+      WelsLog (pLogCtx, WELS_LOG_ERROR, "Invalid IDR QP range, iIdrMinQp = %d, iIdrMaxQp = %d", pCfg->iIdrMinQp,
+               pCfg->iIdrMaxQp);
+      return ENC_RETURN_INVALIDINPUT;
+    }
+    if (pCfg->iIdrQpDelta < -QP_MAX_VALUE || pCfg->iIdrQpDelta > QP_MAX_VALUE) {
+      WelsLog (pLogCtx, WELS_LOG_ERROR, "Invalid iIdrQpDelta = %d, should be in [%d, %d]", pCfg->iIdrQpDelta,
+               -QP_MAX_VALUE, QP_MAX_VALUE);
+      return ENC_RETURN_INVALIDINPUT;
+    }
   }
   // ref-frames validation
   if (((pCfg->iUsageType == CAMERA_VIDEO_REAL_TIME) || (pCfg->iUsageType == SCREEN_CONTENT_REAL_TIME))
@@ -4464,6 +4476,9 @@ int32_t WelsEncoderParamAdjust (sWelsEncCtx** ppCtx, SWelsSvcCodingParam* pNewPa
       pOldParam->iMaxQp         = pNewParam->iMaxQp;
       WelsRcUpdateQpRange (*ppCtx);     // takes effect from the next frame, no IDR needed
     }
+    pOldParam->iIdrMinQp        = pNewParam->iIdrMinQp;
+    pOldParam->iIdrMaxQp        = pNewParam->iIdrMaxQp;
+    pOldParam->iIdrQpDelta      = pNewParam->iIdrQpDelta;
 
     /* Layer definition */
     pOldParam->bPrefixNalAddingCtrl = pNewParam->bPrefixNalAddingCtrl;

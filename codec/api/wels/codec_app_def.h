@@ -600,6 +600,9 @@ typedef struct TagEncParamExt {
   bool    bPsnrY;                      ///< get Y PSNR stats for the whole video sequence
   bool    bPsnrU;                      ///< get U PSNR stats for the whole video sequence
   bool    bPsnrV;                      ///< get V PSNR stats for the whole video sequence
+  int     iIdrMinQp;                   ///< lower bound of IDR frame QP, 1..51; 0: not set. Independent of iMinQp
+  int     iIdrMaxQp;                   ///< upper bound of IDR frame QP, 1..51; 0: not set. Independent of iMaxQp
+  int     iIdrQpDelta;                 ///< offset added to the IDR frame QP chosen by rate control, -51..51; 0: no adjustment
 } SEncParamExt;
 
 /**

@@ -442,6 +442,9 @@ void PrintHelp() {
   printf ("  -slcmd       (Layer) (spatial layer slice mode): pls refer to layerX.cfg for details ( -slcnum: set target slice num; -slcsize: set target slice size constraint ; -slcmbnum: set the first slice mb num under some slice modes) \n");
   printf ("  -trace       (Level)\n");
   printf ("  -fixrc       Enable fix RC overshoot(default: 1)\n");
+  printf ("  -idrMinQp    Lower bound of IDR frame QP, 1..51 (default: 0, not set)\n");
+  printf ("  -idrMaxQp    Upper bound of IDR frame QP, 1..51 (default: 0, not set)\n");
+  printf ("  -idrQpDelta  Offset added to IDR frame QP (default: 0)\n");
   printf ("\n");
 }
 
@@ -537,6 +540,15 @@ int ParseCommandLine (int argc, char** argv, SSourcePicture* pSrcPic, SEncParamE
 
     else if (!strcmp (pCommand, "-idrBitrateRatio") && (n < argc))
       pSvcParam.iIdrBitrateRatio = atoi (argv[n++]);
+
+    else if (!strcmp (pCommand, "-idrMinQp") && (n < argc))
+      pSvcParam.iIdrMinQp = atoi (argv[n++]);
+
+    else if (!strcmp (pCommand, "-idrMaxQp") && (n < argc))
+      pSvcParam.iIdrMaxQp = atoi (argv[n++]);
+
+    else if (!strcmp (pCommand, "-idrQpDelta") && (n < argc))
+      pSvcParam.iIdrQpDelta = atoi (argv[n++]);
 
     else if (!strcmp (pCommand, "-ltr") && (n < argc))
       pSvcParam.bEnableLongTermReference = atoi (argv[n++]) ? true : false;
