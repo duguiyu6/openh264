@@ -130,8 +130,8 @@ TEST_P (DecodeEncodeTest, CompareOutput) {
   }
 }
 static const DecodeEncodeFileParam kFileParamArray[] = {
-  {"res/test_vd_1d.264", "34fc3aee85cc0b0223c2701d810a536fe3818a00", 320, 192, 12.0f},
-  {"res/test_vd_rc.264", "9f15b0677b5f7daa922079ec4fa49e3f457fc998", 320, 192, 12.0f},
+  {"res/test_vd_1d.264", "1a5d22eb16f1fd4f3f2a48b25e18b9ea9850558c", 320, 192, 12.0f},
+  {"res/test_vd_rc.264", "ed61f881b16b408922577df71dc06fffc518993b", 320, 192, 12.0f},
 };
 
 

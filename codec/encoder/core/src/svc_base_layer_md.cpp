@@ -1481,10 +1481,21 @@ bool WelsMdPSkipEnc (sWelsEncCtx* pEncCtx, SWelsMD* pWelsMd, SMB* pCurMb, SMbCac
 
   iSadCostMb = iSadCostLuma + iSadCostChroma;
 
-  if (iSadCostMb == 0                             ||
-      iSadCostMb < pWelsMd->iSadPredSkip   ||
-      (pCurLayer->pRefPic->iPictureType == P_SLICE     &&
-       pMbCache->uiRefMbType == MB_TYPE_SKIP    &&
+  // Path A early-exits to SKIP purely from SAD thresholds, without DCT/quant
+  // verification. On a motion-trail MB (co-located ref MB still holds the moving
+  // object, i.e. uiRefMbType is MB_TYPE_16x16 / INTRA / ...), the neighbour-inflated
+  // iSadPredSkip can wrongly satisfy "iSadCostMb < iSadPredSkip" and force a SKIP,
+  // leaving 1~2 px residual specks. Only trust the relative-SAD shortcut when the
+  // co-located ref MB is itself SKIP / BACKGROUND; genuine static regions (e.g. wide
+  // black borders) keep hitting this fast path, while motion-trail MBs fall through
+  // to the Path B DCT/quant residual check below.
+  const bool kbRefIsSkipLike = (pCurLayer->pRefPic->iPictureType == P_SLICE) &&
+                               (pMbCache->uiRefMbType == MB_TYPE_SKIP ||
+                                pMbCache->uiRefMbType == MB_TYPE_BACKGROUND);
+  if (iSadCostMb == 0 ||
+      (kbRefIsSkipLike && iSadCostMb < pWelsMd->iSadPredSkip) ||
+      (pCurLayer->pRefPic->iPictureType == P_SLICE &&
+       pMbCache->uiRefMbType == MB_TYPE_SKIP &&
        iSadCostMb < pCurLayer->pRefPic->pMbSkipSad[pCurMb->iMbXY])) {
     //update motion info to current MB
     ST32 (pCurMb->pRefIndex, 0);
