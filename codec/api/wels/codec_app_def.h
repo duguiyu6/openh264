@@ -444,6 +444,9 @@ typedef enum {
   ASP_15x11 = 11,
   ASP_64x33 = 12,
   ASP_160x99 = 13,
+  ASP_4x3 = 14,
+  ASP_3x2 = 15,
+  ASP_2x1 = 16,
 
   ASP_EXT_SAR = 255
 } ESampleAspectRatio;
