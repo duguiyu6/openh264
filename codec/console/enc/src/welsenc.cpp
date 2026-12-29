@@ -445,6 +445,8 @@ void PrintHelp() {
   printf ("  -idrMinQp    Lower bound of IDR frame QP, 1..51 (default: 0, not set)\n");
   printf ("  -idrMaxQp    Upper bound of IDR frame QP, 1..51 (default: 0, not set)\n");
   printf ("  -idrQpDelta  Offset added to IDR frame QP (default: 0)\n");
+  printf ("  -vbvBufferMs Rate control buffer size in ms, needs -rc 3 (default: 0, not set)\n");
+  printf ("  -vbvMaxRate  Rate the buffer drains at in kbps (default: 0, the target bitrate)\n");
   printf ("\n");
 }
 
@@ -549,6 +551,12 @@ int ParseCommandLine (int argc, char** argv, SSourcePicture* pSrcPic, SEncParamE
 
     else if (!strcmp (pCommand, "-idrQpDelta") && (n < argc))
       pSvcParam.iIdrQpDelta = atoi (argv[n++]);
+
+    else if (!strcmp (pCommand, "-vbvBufferMs") && (n < argc))
+      pSvcParam.iVbvBufferMs = atoi (argv[n++]);
+
+    else if (!strcmp (pCommand, "-vbvMaxRate") && (n < argc))
+      pSvcParam.iVbvMaxRate = 1000 * atoi (argv[n++]);
 
     else if (!strcmp (pCommand, "-ltr") && (n < argc))
       pSvcParam.bEnableLongTermReference = atoi (argv[n++]) ? true : false;

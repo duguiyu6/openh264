@@ -129,6 +129,7 @@ enum {
 #define SKIP_RATIO  50 // *INT_MULTIPLY
 #define LAST_FRAME_PREDICT_WEIGHT 0.5
 #define PADDING_BUFFER_RATIO 50 // *INT_MULTIPLY
+#define MAX_VBV_BUFFER_MS 10000
 #define PADDING_THRESHOLD    5 //*INT_MULTIPLY
 
 #define VIRTUAL_BUFFER_LOW_TH   120 //*INT_MULTIPLY
@@ -220,6 +221,7 @@ int32_t   iLastCalculatedQScale;
 //for skip frame and padding
 int32_t   iBufferSizeSkip;
 int64_t   iBufferFullnessSkip;
+int32_t   iVbvFrameCapBits; // most bits the current frame may take from the caller-sized buffer; 0: no cap
 int64_t   iBufferMaxBRFullness[TIME_WINDOW_TOTAL];//0: EVEN_TIME_WINDOW; 1: ODD_TIME_WINDOW
 int32_t   iPredFrameBit;
 bool      bNeedShiftWindowCheck[TIME_WINDOW_TOTAL];

@@ -100,6 +100,38 @@ static inline int32_t RcConvertQStep2Qp (int32_t iQpStep) {
   return WELS_ROUND ((6 * log (iQpStep * 1.0f / INT_MULTIPLY) / log (2.0) + 4.0));
 }
 
+// Caller-sized rate control buffer (SEncParamExt::iVbvBufferMs). It reuses the skip buffer of RC_TIMESTAMP_MODE:
+// drained by input timestamps, charged with every coded frame in full, checked before a frame is coded to cap its
+// target bits or to skip it. When it is not enabled everything below falls back to the upstream behavior.
+static inline bool RcVbvEnabled (sWelsEncCtx* pEncCtx) {
+  return (pEncCtx->pSvcParam->iVbvBufferMs > 0) && (pEncCtx->pSvcParam->iRCMode == RC_TIMESTAMP_MODE);
+}
+
+// The rate the buffer of a layer drains at: its share of iVbvMaxRate when the caller gave one, its target bitrate
+// otherwise. iMaxSpatialBitrate is not used for this, it is filled in from the level limit when the caller leaves it out.
+static int32_t RcVbvDrainRate (sWelsEncCtx* pEncCtx, const SSpatialLayerConfig* pDLayerConfig) {
+  const SWelsSvcCodingParam* kpParam = pEncCtx->pSvcParam;
+  int64_t iRate = pDLayerConfig->iSpatialBitrate;
+  if (kpParam->iVbvMaxRate > 0 && kpParam->iTargetBitrate > 0) {
+    const int64_t kiShare = (kpParam->iSpatialLayerNum > 1)
+                            ? static_cast<int64_t> (kpParam->iVbvMaxRate) * pDLayerConfig->iSpatialBitrate / kpParam->iTargetBitrate
+                            : kpParam->iVbvMaxRate;
+    // a target bitrate raised above the max rate at run time wins
+    iRate = WELS_MAX (iRate, kiShare);
+  }
+  return static_cast<int32_t> (WELS_MIN (iRate, static_cast<int64_t> (INT_MAX)));
+}
+
+static int32_t RcSkipBufferSize (sWelsEncCtx* pEncCtx, int32_t iDid) {
+  SWelsSvcRc* pWelsSvcRc = &pEncCtx->pWelsSvcRc[iDid];
+  SSpatialLayerConfig* pDLayerConfig = &pEncCtx->pSvcParam->sSpatialLayers[iDid];
+  if (RcVbvEnabled (pEncCtx)) {
+    const int64_t kiSize = static_cast<int64_t> (RcVbvDrainRate (pEncCtx, pDLayerConfig)) * pEncCtx->pSvcParam->iVbvBufferMs / 1000;
+    return static_cast<int32_t> (WELS_MIN (kiSize, static_cast<int64_t> (INT_MAX)));
+  }
+  return WELS_DIV_ROUND (pDLayerConfig->iSpatialBitrate * pWelsSvcRc->iSkipBufferRatio, INT_MULTIPLY);
+}
+
 void RcInitSequenceParameter (sWelsEncCtx* pEncCtx) {
   SWelsSvcRc* pWelsSvcRc = NULL;
   SSpatialLayerConfig* pDLayerParam = NULL;
@@ -238,7 +270,7 @@ void RcUpdateBitrateFps (sWelsEncCtx* pEncCtx) {
                              MAX_BITS_VARY_PERCENTAGE * WEIGHT_MULTIPLY);
   }
 //When bitrate is changed, pBuffer size should be updated
-  pWelsSvcRc->iBufferSizeSkip = WELS_DIV_ROUND (pWelsSvcRc->iBitRate * pWelsSvcRc->iSkipBufferRatio, INT_MULTIPLY);
+  pWelsSvcRc->iBufferSizeSkip = RcSkipBufferSize (pEncCtx, pEncCtx->uiDependencyId);
   pWelsSvcRc->iBufferSizePadding = WELS_DIV_ROUND (pWelsSvcRc->iBitRate * PADDING_BUFFER_RATIO, INT_MULTIPLY);
 
 //change remaining bits
@@ -446,6 +478,12 @@ void RcCalculateIdrQp (sWelsEncCtx* pEncCtx) {
   int32_t iMinQp = iQpRangeArray[i][1];
   iMinQp = WELS_CLIP3 (iMinQp, pWelsSvcRc->iMinQp, pWelsSvcRc->iMaxQp);
   iMaxQp = WELS_CLIP3 (iMaxQp, pWelsSvcRc->iMinQp, pWelsSvcRc->iMaxQp);
+  if (RcVbvEnabled (pEncCtx) && 0 != pWelsSvcRc->iIdrNum) {
+    // The target bits of this IDR are already capped by the room left in the buffer. The bpp table would stop the QP
+    // from following it, so only the encoder-wide upper bound applies. The first IDR has no model to predict its size
+    // from and keeps the table.
+    iMaxQp = pWelsSvcRc->iMaxQp;
+  }
   if (0 == pWelsSvcRc->iIdrNum) { //the first IDR frame
     pWelsSvcRc->iInitialQp = dInitialQPArray[iBppIndex][i];
   } else {
@@ -546,6 +584,32 @@ void RcCalculatePictureQp (sWelsEncCtx* pEncCtx) {
 
   iLumaQp = WELS_CLIP3 (iLumaQp, pWelsSvcRc->iMinFrameQp, pWelsSvcRc->iMaxFrameQp);
 
+  if (RcVbvEnabled (pEncCtx) && pWelsSvcRc->iVbvFrameCapBits > 0 && pTOverRc->iPFrameNum > 0
+      && pTOverRc->iFrameCmplxMean > 0) {
+    // Upstream limits how far the QP may move from the last frame and how much more complex than the average a frame
+    // is assumed to be, so a scene change is coded at nearly the old QP whatever its size. Predict the size without
+    // those two limits and, when it is beyond what the buffer can take, raise the QP to the one that fits.
+    // The P frame model is far off when the previous frames were nearly static, so the prediction is bounded by what
+    // the last IDR cost: a P frame is not expected to take more than an intra frame at the same QP.
+    const double kdCmplxRatio = WELS_MAX ((double)iFrameComplexity / (double)pTOverRc->iFrameCmplxMean,
+                                          (INT_MULTIPLY - FRAME_CMPLX_RATIO_RANGE) / (double)INT_MULTIPLY);
+    double dBitsXQStep = (double)pTOverRc->iLinearCmplx * kdCmplxRatio;    // predicted bits * qstep
+    if (pWelsSvcRc->iIdrNum > 0 && pWelsSvcRc->iIntraComplexity > 0)
+      dBitsXQStep = WELS_MIN (dBitsXQStep, (double)pWelsSvcRc->iIntraComplexity);
+    const double kdQStepFit = WELS_MIN (dBitsXQStep / pWelsSvcRc->iVbvFrameCapBits, (double)g_kiQpToQstepTable[51]);
+    const int32_t kiQpFit = RcConvertQStep2Qp (static_cast<int32_t> (kdQStepFit));
+    if (kiQpFit > iLumaQp) {
+      iLumaQp = WELS_CLIP3 (kiQpFit, pTOverRc->iMinQp, pTOverRc->iMaxQp);
+      pWelsSvcRc->iMaxFrameQp = WELS_MIN (iLumaQp + pWelsSvcRc->iFrameDeltaQpUpper, pTOverRc->iMaxQp);
+      pWelsSvcRc->iMinFrameQp = WELS_MIN (pWelsSvcRc->iMinFrameQp, iLumaQp);
+      // let the in-frame control aim at the cap, not at the average frame size
+      pWelsSvcRc->iTargetBits = WELS_MAX (pWelsSvcRc->iTargetBits, pWelsSvcRc->iVbvFrameCapBits);
+      WelsLog (& (pEncCtx->sLogCtx), WELS_LOG_DEBUG,
+               "[Rc] vbv raises qp to %d, cap = %d, cmplx ratio = %.2f, buffer = %" PRId64 "/%d", iLumaQp,
+               pWelsSvcRc->iVbvFrameCapBits, kdCmplxRatio, pWelsSvcRc->iBufferFullnessSkip, pWelsSvcRc->iBufferSizeSkip);
+    }
+  }
+
   if (pEncCtx->pSvcParam->bEnableAdaptiveQuant) {
 
     iLumaQp =  WELS_DIV_ROUND (iLumaQp * INT_MULTIPLY - pEncCtx->pVaa->sAdaptiveQuantParam.iAverMotionTextureIndexToDeltaQp,
@@ -622,6 +686,38 @@ void RcDecideTargetBitsTimestamp (sWelsEncCtx* pEncCtx) {
   int32_t iTl                 = pEncCtx->uiTemporalId;
   SRCTemporal* pTOverRc       = &pWelsSvcRc->pTemporalOverRc[iTl];
   pWelsSvcRc->iCurrentBitsLevel = BITS_NORMAL;
+  pWelsSvcRc->iVbvFrameCapBits = 0;
+  const bool kbVbv = RcVbvEnabled (pEncCtx);
+
+  if (kbVbv) {
+    // Upstream gives every frame the average size until the buffer is nearly full, so the level creeps up to the top
+    // and stays there, leaving no room for a burst. Here the target shrinks in proportion to the room that is left,
+    // which spreads the remaining room over one buffer length and keeps the level low in steady state.
+    const int64_t kiSize = WELS_MAX (pWelsSvcRc->iBufferSizeSkip, 1);
+    const int64_t kiRoom = WELS_CLIP3 (kiSize - pWelsSvcRc->iBufferFullnessSkip, static_cast<int64_t> (0), kiSize);
+    const bool kbIdr = (pEncCtx->eSliceType == I_SLICE);
+    int64_t iAverage = 0;
+    if (kbIdr) {
+      iAverage = static_cast<int64_t> ((double) (pDLayerParam->iSpatialBitrate) / (double) (pDLayerParam->fFrameRate) *
+                                       ((pDLayerParam->fFrameRate < (IDR_BITRATE_RATIO + 1)) ? 1 : IDR_BITRATE_RATIO));
+    } else {
+      SSpatialLayerInternal* pDLayerParamInternal = &pEncCtx->pSvcParam->sDependencyLayers[pEncCtx->uiDependencyId];
+      const int32_t kiGopSize = (1 << pDLayerParamInternal->iDecompositionStages);
+      const int64_t kiGopBits = static_cast<int64_t> ((double) (pDLayerParam->iSpatialBitrate) / (double) (pDLayerParam->fFrameRate)) * kiGopSize;
+      iAverage = WELS_DIV_ROUND64 (pTOverRc->iTlayerWeight * kiGopBits, INT_MULTIPLY * 10 * 2);
+    }
+    // most this frame may take: an IDR three quarters of the room, a P frame half of it
+    const int64_t kiCap = WELS_MAX (kbIdr ? kiRoom * 3 / 4 : kiRoom / 2, static_cast<int64_t> (1));
+    const int64_t kiFloor = WELS_MIN (WELS_MAX (iAverage / 4, static_cast<int64_t> (1)), kiCap);
+    if (kiRoom <= 0)
+      pWelsSvcRc->iCurrentBitsLevel = BITS_EXCEEDED;
+    pWelsSvcRc->iTargetBits = static_cast<int32_t> (WELS_CLIP3 (iAverage * kiRoom / kiSize, kiFloor, kiCap));
+    pWelsSvcRc->iVbvFrameCapBits = static_cast<int32_t> (kiCap);
+    WelsLog (& (pEncCtx->sLogCtx), WELS_LOG_DEBUG,
+             "[Rc] vbv target = %d, cap = %d, average = %d, buffer = %" PRId64 "/%d", pWelsSvcRc->iTargetBits,
+             pWelsSvcRc->iVbvFrameCapBits, (int32_t)iAverage, pWelsSvcRc->iBufferFullnessSkip, pWelsSvcRc->iBufferSizeSkip);
+    return;
+  }
 
   if (pEncCtx->eSliceType == I_SLICE) {
     int32_t iBufferTh = static_cast<int32_t> (pWelsSvcRc->iBufferSizeSkip - pWelsSvcRc->iBufferFullnessSkip);
@@ -1453,22 +1549,26 @@ void WelsRcFrameDelayJudgeTimeStamp (sWelsEncCtx* pEncCtx, long long uiTimeStamp
   SWelsSvcRc* pWelsSvcRc = &pEncCtx->pWelsSvcRc[iDidIdx];
   SSpatialLayerConfig* pDLayerConfig   = &pEncCtx->pSvcParam->sSpatialLayers[iDidIdx];
 
-  int32_t iBitRate = pDLayerConfig->iSpatialBitrate;
-  int32_t iEncTimeInv = (pWelsSvcRc->uiLastTimeStamp == 0) ? 0 : (int32_t) (uiTimeStamp - pWelsSvcRc->uiLastTimeStamp);
-  if ((iEncTimeInv < 0) || (iEncTimeInv > 1000)) {
+  const bool kbVbv = RcVbvEnabled (pEncCtx);
+  int32_t iBitRate = kbVbv ? RcVbvDrainRate (pEncCtx, pDLayerConfig) : pDLayerConfig->iSpatialBitrate;
+  int64_t iEncTimeInv = (pWelsSvcRc->uiLastTimeStamp == 0) ? 0 : (int64_t) (uiTimeStamp - pWelsSvcRc->uiLastTimeStamp);
+  // A gap of more than one second is taken as a timestamp jump and counted as one frame interval. With the caller-sized
+  // buffer it is taken as it is: frames dropped before the encoder are time that has really passed.
+  if ((iEncTimeInv < 0) || (!kbVbv && iEncTimeInv > 1000)) {
     iEncTimeInv = (int32_t) (1000.0 / pDLayerConfig->fFrameRate);
     pWelsSvcRc->uiLastTimeStamp = uiTimeStamp - iEncTimeInv;
   }
-  int32_t iSentBits  = (int32_t) ((double)iBitRate * iEncTimeInv * (1.0E-3) + 0.5);
+  int64_t iSentBits  = (int64_t) ((double)iBitRate * iEncTimeInv * (1.0E-3) + 0.5);
   iSentBits = WELS_MAX (iSentBits, 0);
 
-  //When bitrate is changed, pBuffer size should be updated
-  pWelsSvcRc->iBufferSizeSkip = WELS_DIV_ROUND (pDLayerConfig->iSpatialBitrate * pWelsSvcRc->iSkipBufferRatio,
-                                INT_MULTIPLY);
+  //When bitrate is changed, pBuffer size should be updated. The buffer level is kept.
+  pWelsSvcRc->iBufferSizeSkip = RcSkipBufferSize (pEncCtx, iDidIdx);
   pWelsSvcRc->iBufferSizePadding = WELS_DIV_ROUND (pDLayerConfig->iSpatialBitrate * PADDING_BUFFER_RATIO, INT_MULTIPLY);
 
   pWelsSvcRc->iBufferFullnessSkip -= iSentBits;
-  pWelsSvcRc->iBufferFullnessSkip = WELS_MAX ((-1) * (pDLayerConfig->iSpatialBitrate / 4),
+  // upstream lets the level go below empty by a quarter second of bits, which is credit for a later burst;
+  // the caller-sized buffer stops at empty so that a frame is never given more room than the buffer size
+  pWelsSvcRc->iBufferFullnessSkip = WELS_MAX (kbVbv ? 0 : (-1) * (pDLayerConfig->iSpatialBitrate / 4),
                                     pWelsSvcRc->iBufferFullnessSkip);
 
   if (pEncCtx->pSvcParam->bEnableFrameSkip) {
@@ -1484,7 +1584,7 @@ void WelsRcFrameDelayJudgeTimeStamp (sWelsEncCtx* pEncCtx, long long uiTimeStamp
   WelsLog (& (pEncCtx->sLogCtx), WELS_LOG_DEBUG,
            "WelsRcFrameDelayJudgeTimeStamp iDidIdx = %d,iSkipFrameNum = %d,buffer = %" PRId64
            ",threadhold = %d,bitrate = %d,iSentBits = %d,lasttimestamp = %lld,timestamp=%lld", iDidIdx,
-           pWelsSvcRc->iSkipFrameNum, pWelsSvcRc->iBufferFullnessSkip, pWelsSvcRc->iBufferSizeSkip, iBitRate, iSentBits,
+           pWelsSvcRc->iSkipFrameNum, pWelsSvcRc->iBufferFullnessSkip, pWelsSvcRc->iBufferSizeSkip, iBitRate, (int32_t)iSentBits,
            pWelsSvcRc->uiLastTimeStamp, uiTimeStamp);
 }
 

@@ -186,6 +186,8 @@ typedef struct TagWelsSvcCodingParam: SEncParamExt {
     param.iIdrMinQp = 0;
     param.iIdrMaxQp = 0;
     param.iIdrQpDelta = 0;
+    param.iVbvBufferMs = 0;
+    param.iVbvMaxRate = 0;
     for (int32_t iLayer = 0; iLayer < MAX_SPATIAL_LAYER_NUM; iLayer++) {
       param.sSpatialLayers[iLayer].uiProfileIdc = PRO_UNKNOWN;
       param.sSpatialLayers[iLayer].uiLevelIdc = LEVEL_UNKNOWN;
@@ -357,6 +359,8 @@ typedef struct TagWelsSvcCodingParam: SEncParamExt {
     iIdrMinQp = pCodingParam.iIdrMinQp;
     iIdrMaxQp = pCodingParam.iIdrMaxQp;
     iIdrQpDelta = pCodingParam.iIdrQpDelta;
+    iVbvBufferMs = pCodingParam.iVbvBufferMs;
+    iVbvMaxRate = pCodingParam.iVbvMaxRate;
     if (iUsageType == SCREEN_CONTENT_REAL_TIME && !bIsLosslessLink && bEnableLongTermReference) {
       bEnableLongTermReference = false;
     }

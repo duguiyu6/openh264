@@ -264,12 +264,29 @@ typedef struct {
 
 /**
 * @brief Enumerate the type of rate control mode
+*
+* RC_TIMESTAMP_MODE accounts for the bitrate by the timestamps of the input pictures instead of the configured frame
+* rate, which suits input with an uneven frame interval (capture jitter, frames dropped before the encoder).
+* For each picture:
+*  - a buffer is drained by (timestamp - previous timestamp) * target bitrate. A timestamp that does not increase
+*    is replaced by the previous one plus a frame interval; a gap above one second is counted as one frame interval;
+*  - with bEnableFrameSkip, the picture is skipped (no output, videoFrameTypeSkip) when the buffer level has reached
+*    the buffer size, which is half a second of the target bitrate. Only the level is checked, not the QP;
+*  - a P frame is given the average frame size and an IDR four times that, both limited by the room left in the
+*    buffer (half of it for a P frame, three quarters for an IDR);
+*  - the coded size is added to the buffer in full.
+* What it uses: SSourcePicture::uiTimeStamp (milliseconds, required), the target bitrate, the frame rate (for the
+* average frame size only), bEnableFrameSkip, iMinQp/iMaxQp, iBitsVaryPercentage. A target bitrate changed at run time
+* resizes the buffer and keeps its level.
+* What it ignores: iMaxBitrate / iMaxSpatialBitrate and iIdrBitrateRatio.
+* The buffer is not a hard limit: a frame larger than the room left is still output and the following frames are
+* skipped until the excess has drained. See iVbvBufferMs in SEncParamExt for a buffer sized by the caller.
 */
 typedef enum {
   RC_QUALITY_MODE = 0,     ///< quality mode
   RC_BITRATE_MODE = 1,     ///< bitrate mode
   RC_BUFFERBASED_MODE = 2, ///< no bitrate control,only using buffer status,adjust the video quality
-  RC_TIMESTAMP_MODE = 3, //rate control based timestamp
+  RC_TIMESTAMP_MODE = 3,   ///< bitrate mode that accounts by input timestamps, see the notes above
   RC_BITRATE_MODE_POST_SKIP = 4, ///< this is in-building RC MODE, WILL BE DELETED after algorithm tuning!
   RC_OFF_MODE = -1,         ///< rate control off mode
 } RC_MODES;
@@ -603,6 +620,29 @@ typedef struct TagEncParamExt {
   int     iIdrMinQp;                   ///< lower bound of IDR frame QP, 1..51; 0: not set. Independent of iMinQp
   int     iIdrMaxQp;                   ///< upper bound of IDR frame QP, 1..51; 0: not set. Independent of iMaxQp
   int     iIdrQpDelta;                 ///< offset added to the IDR frame QP chosen by rate control, -51..51; 0: no adjustment
+  /**
+  * Rate control buffer sized by the caller, a best-effort VBV. Only valid with RC_TIMESTAMP_MODE; setting it with
+  * another mode makes initialization fail. 0 (default): not set, the mode behaves as described at RC_TIMESTAMP_MODE.
+  * When set, 1..10000 milliseconds:
+  *  - the buffer holds iVbvBufferMs of data at the drain rate (see iVbvMaxRate) and never goes below empty;
+  *  - the target size of a frame shrinks in proportion to the room left, so the level stays low in steady state
+  *    and the average bitrate stays on the target;
+  *  - when a P frame is predicted to need more than half of the room left, its QP is raised to the one expected to
+  *    fit, up to iMaxQp, regardless of the QP of the previous frame. An IDR other than the first follows its limited
+  *    target up to iMaxQp as well;
+  *  - any gap between timestamps drains the buffer for its full length, so frames dropped before the encoder count
+  *    as time that has passed;
+  *  - with bEnableFrameSkip, a picture is skipped while the level is at or above the buffer size.
+  * It is not a hard limit. A frame may still exceed the room left: the first IDR (its size cannot be predicted),
+  * a frame that is too large even at iMaxQp, and a scene change after nearly static content. Coded frames are never
+  * dropped or re-encoded; the excess is charged to the buffer and paid back by the following frames.
+  * A buffer shorter than a few frame intervals leaves no room to work with.
+  */
+  int     iVbvBufferMs;
+  int     iVbvMaxRate;                 ///< rate the buffer of iVbvBufferMs drains at, in bps; 0 (default): the target bitrate.
+                                       ///< Must not be below iTargetBitrate. A value above it lets the bitrate peak above the
+                                       ///< target for up to one buffer length. With several spatial layers it is shared in
+                                       ///< proportion to the layer bitrates.
 } SEncParamExt;
 
 /**

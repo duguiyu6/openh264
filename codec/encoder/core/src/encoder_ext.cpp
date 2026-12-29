@@ -401,6 +401,23 @@ int32_t ParamValidation (SLogContext* pLogCtx, SWelsSvcCodingParam* pCfg) {
       return ENC_RETURN_INVALIDINPUT;
     }
   }
+  if (pCfg->iVbvBufferMs < 0 || pCfg->iVbvBufferMs > MAX_VBV_BUFFER_MS) {
+    WelsLog (pLogCtx, WELS_LOG_ERROR, "Invalid iVbvBufferMs = %d, should be in [0, %d]", pCfg->iVbvBufferMs,
+             MAX_VBV_BUFFER_MS);
+    return ENC_RETURN_INVALIDINPUT;
+  }
+  if (pCfg->iVbvBufferMs > 0 && pCfg->iRCMode != RC_TIMESTAMP_MODE) {
+    // the buffer drains by input timestamps, the other modes have no such buffer; refuse instead of ignoring it
+    WelsLog (pLogCtx, WELS_LOG_ERROR, "iVbvBufferMs = %d requires RC_TIMESTAMP_MODE, iRCMode = %d", pCfg->iVbvBufferMs,
+             pCfg->iRCMode);
+    return ENC_RETURN_INVALIDINPUT;
+  }
+  if (pCfg->iVbvMaxRate < 0 || (pCfg->iVbvBufferMs > 0 && pCfg->iVbvMaxRate > 0
+                                && pCfg->iVbvMaxRate < pCfg->iTargetBitrate)) {
+    WelsLog (pLogCtx, WELS_LOG_ERROR, "Invalid iVbvMaxRate = %d, should be 0 or not below iTargetBitrate = %d",
+             pCfg->iVbvMaxRate, pCfg->iTargetBitrate);
+    return ENC_RETURN_INVALIDINPUT;
+  }
   // ref-frames validation
   if (((pCfg->iUsageType == CAMERA_VIDEO_REAL_TIME) || (pCfg->iUsageType == SCREEN_CONTENT_REAL_TIME))
       ? WelsCheckRefFrameLimitationNumRefFirst (pLogCtx, pCfg)
@@ -4479,6 +4496,8 @@ int32_t WelsEncoderParamAdjust (sWelsEncCtx** ppCtx, SWelsSvcCodingParam* pNewPa
     pOldParam->iIdrMinQp        = pNewParam->iIdrMinQp;
     pOldParam->iIdrMaxQp        = pNewParam->iIdrMaxQp;
     pOldParam->iIdrQpDelta      = pNewParam->iIdrQpDelta;
+    pOldParam->iVbvBufferMs     = pNewParam->iVbvBufferMs;      // the buffer level is kept, only its size changes
+    pOldParam->iVbvMaxRate      = pNewParam->iVbvMaxRate;
 
     /* Layer definition */
     pOldParam->bPrefixNalAddingCtrl = pNewParam->bPrefixNalAddingCtrl;
