@@ -643,6 +643,9 @@ typedef struct TagEncParamExt {
                                        ///< Must not be below iTargetBitrate. A value above it lets the bitrate peak above the
                                        ///< target for up to one buffer length. With several spatial layers it is shared in
                                        ///< proportion to the layer bitrates.
+  int     iBitsVaryPercentage;         ///< how much rate control lets the bitrate vary, 1..100; 0 (default): not set, 10 is used.
+                                       ///< A larger value keeps the QP steadier from frame to frame and follows the target
+                                       ///< bitrate less tightly. Read at initialization only.
 } SEncParamExt;
 
 /**

@@ -1,3 +1,4 @@
+#include <vector>
 #include <gtest/gtest.h>
 #include "utils/HashFunctions.h"
 #include "BaseEncoderTest.h"
@@ -893,6 +894,87 @@ TEST_F(EncoderInitTest, QpRangeChangedWhileEncoding) {
     }
   }
   ASSERT_EQ(0, encoder_->Uninitialize());
+}
+
+// iBitsVaryPercentage of SEncParamExt: not set gives the same stream as the
+// default of 10, another value changes rate control, an invalid one is refused.
+static bool EncodeWithBitsVary(int iBitsVaryPercentage, std::vector<unsigned char>& stream) {
+  const int kWidth = 320;
+  const int kHeight = 192;
+  ISVCEncoder* encoder = NULL;
+  if (WelsCreateSVCEncoder(&encoder) != 0 || encoder == NULL) {
+    return false;
+  }
+  SEncParamExt param;
+  encoder->GetDefaultParams(&param);
+  param.iUsageType = CAMERA_VIDEO_REAL_TIME;
+  param.iPicWidth = kWidth;
+  param.iPicHeight = kHeight;
+  param.fMaxFrameRate = 30.0f;
+  param.iSpatialLayerNum = 1;
+  param.iRCMode = RC_BITRATE_MODE;
+  param.iTargetBitrate = 200000;
+  param.bEnableFrameSkip = false;
+  param.bEnableSceneChangeDetect = false;
+  param.iBitsVaryPercentage = iBitsVaryPercentage;
+  param.sSpatialLayers[0].iVideoWidth = kWidth;
+  param.sSpatialLayers[0].iVideoHeight = kHeight;
+  param.sSpatialLayers[0].fFrameRate = param.fMaxFrameRate;
+  param.sSpatialLayers[0].iSpatialBitrate = param.iTargetBitrate;
+  bool ok = (encoder->InitializeExt(&param) == 0);
+
+  int frameSize = kWidth * kHeight * 3 / 2;
+  BufferedData buf;
+  buf.SetLength(frameSize);
+  ok = ok && (buf.Length() == (size_t)frameSize);
+  if (ok) {
+    SSourcePicture pic;
+    memset(&pic, 0, sizeof(SSourcePicture));
+    pic.iPicWidth = kWidth;
+    pic.iPicHeight = kHeight;
+    pic.iColorFormat = videoFormatI420;
+    pic.iStride[0] = kWidth;
+    pic.iStride[1] = pic.iStride[2] = kWidth >> 1;
+    pic.pData[0] = buf.data();
+    pic.pData[1] = pic.pData[0] + kWidth * kHeight;
+    pic.pData[2] = pic.pData[1] + (kWidth * kHeight >> 2);
+    GeneratePattern(pic.pData[0], pic.iStride[0], pic.pData[1], pic.iStride[1],
+                    pic.pData[2], pic.iStride[2], kWidth, kHeight);
+    for (int frame = 0; ok && frame < 30; ++frame) {
+      // the amount of change differs from frame to frame, so that rate control has something to react to
+      const int kStep = (frame % 5 == 4) ? 3 : 11;
+      for (int k = 0; k < kWidth * kHeight; k += kStep) {
+        pic.pData[0][k] = (unsigned char)(pic.pData[0][k] + 31 * (frame + 1));
+      }
+      pic.uiTimeStamp = frame * 33;
+      SFrameBSInfo info;
+      memset(&info, 0, sizeof(SFrameBSInfo));
+      ok = (encoder->EncodeFrame(&pic, &info) == 0);
+      for (int i = 0; ok && i < info.iLayerNum; ++i) {
+        const SLayerBSInfo& layer = info.sLayerInfo[i];
+        int len = 0;
+        for (int j = 0; j < layer.iNalCount; ++j) {
+          len += layer.pNalLengthInByte[j];
+        }
+        stream.insert(stream.end(), layer.pBsBuf, layer.pBsBuf + len);
+      }
+    }
+  }
+  encoder->Uninitialize();
+  WelsDestroySVCEncoder(encoder);
+  return ok;
+}
+
+TEST_F(EncoderInitTest, BitsVaryPercentage) {
+  std::vector<unsigned char> notSet, ten, hundred, invalid;
+  ASSERT_TRUE(EncodeWithBitsVary(0, notSet));
+  ASSERT_TRUE(EncodeWithBitsVary(10, ten));
+  ASSERT_TRUE(EncodeWithBitsVary(100, hundred));
+  ASSERT_FALSE(notSet.empty());
+  EXPECT_TRUE(notSet == ten);
+  EXPECT_FALSE(hundred == ten);
+  EXPECT_FALSE(EncodeWithBitsVary(101, invalid));
+  EXPECT_FALSE(EncodeWithBitsVary(-1, invalid));
 }
 
 // Two encoders in one process with different thread numbers. Each has a thread

@@ -118,7 +118,6 @@ typedef struct TagWelsSvcCodingParam: SEncParamExt {
   char*       pCurPath; // record current lib path such as:/pData/pData/com.wels.enc/lib/
 
   bool      bDeblockingParallelFlag;        // deblocking filter parallelization control flag
-  int32_t   iBitsVaryPercentage;
 
   int8_t   iDecompStages;          // GOP size dependency
   int32_t  iMaxNumRefFrame;
@@ -188,6 +187,7 @@ typedef struct TagWelsSvcCodingParam: SEncParamExt {
     param.iIdrQpDelta = 0;
     param.iVbvBufferMs = 0;
     param.iVbvMaxRate = 0;
+    param.iBitsVaryPercentage = 0;
     for (int32_t iLayer = 0; iLayer < MAX_SPATIAL_LAYER_NUM; iLayer++) {
       param.sSpatialLayers[iLayer].uiProfileIdc = PRO_UNKNOWN;
       param.sSpatialLayers[iLayer].uiLevelIdc = LEVEL_UNKNOWN;
@@ -235,7 +235,7 @@ typedef struct TagWelsSvcCodingParam: SEncParamExt {
     bDeblockingParallelFlag     = false;// deblocking filter parallelization control flag
 
     iDecompStages               = 0;    // GOP size dependency, unknown here and be revised later
-    iBitsVaryPercentage = 10;
+    iBitsVaryPercentage = DEFAULT_BITS_VARY_PERCENTAGE; // resolved value, FillDefault() leaves it as not set
   }
 
   int32_t ParamBaseTranscode (const SEncParamBase& pCodingParam) {
@@ -361,6 +361,8 @@ typedef struct TagWelsSvcCodingParam: SEncParamExt {
     iIdrQpDelta = pCodingParam.iIdrQpDelta;
     iVbvBufferMs = pCodingParam.iVbvBufferMs;
     iVbvMaxRate = pCodingParam.iVbvMaxRate;
+    iBitsVaryPercentage = (pCodingParam.iBitsVaryPercentage == 0) ? DEFAULT_BITS_VARY_PERCENTAGE :
+                          pCodingParam.iBitsVaryPercentage;
     if (iUsageType == SCREEN_CONTENT_REAL_TIME && !bIsLosslessLink && bEnableLongTermReference) {
       bEnableLongTermReference = false;
     }

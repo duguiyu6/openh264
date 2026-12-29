@@ -400,6 +400,11 @@ int32_t ParamValidation (SLogContext* pLogCtx, SWelsSvcCodingParam* pCfg) {
                -QP_MAX_VALUE, QP_MAX_VALUE);
       return ENC_RETURN_INVALIDINPUT;
     }
+    if (pCfg->iBitsVaryPercentage < 0 || pCfg->iBitsVaryPercentage > MAX_BITS_VARY_PERCENTAGE) {
+      WelsLog (pLogCtx, WELS_LOG_ERROR, "Invalid iBitsVaryPercentage = %d, should be in [0, %d]", pCfg->iBitsVaryPercentage,
+               MAX_BITS_VARY_PERCENTAGE);
+      return ENC_RETURN_INVALIDINPUT;
+    }
   }
   if (pCfg->iVbvBufferMs < 0 || pCfg->iVbvBufferMs > MAX_VBV_BUFFER_MS) {
     WelsLog (pLogCtx, WELS_LOG_ERROR, "Invalid iVbvBufferMs = %d, should be in [0, %d]", pCfg->iVbvBufferMs,
