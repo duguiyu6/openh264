@@ -570,6 +570,8 @@ typedef struct TagEncParamExt {
   int     iMaxBitrate;                 ///< the maximum bitrate, in unit of bps, set it to UNSPECIFIED_BIT_RATE if not needed
   int     iMaxQp;                      ///< the maximum QP encoder supports
   int     iMinQp;                      ///< the minmum QP encoder supports
+  ///< iMaxQp/iMinQp can be changed by ENCODER_OPTION_SVC_ENCODE_PARAM_EXT while encoding and take effect from the next
+  ///< frame without an IDR. There, unless both are above 0 the range in use is kept.
   unsigned int uiMaxNalSize;           ///< the maximum NAL size.  This value should be not 0 for dynamic slice mode
 
   /*LTR settings*/

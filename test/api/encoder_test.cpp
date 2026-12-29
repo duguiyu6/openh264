@@ -814,6 +814,87 @@ TEST_F(EncoderInitTest, PerFramePsnr) {
   }
 }
 
+// iMinQp/iMaxQp set by ENCODER_OPTION_SVC_ENCODE_PARAM_EXT while encoding take
+// effect from the next frame without an IDR, and a range that is not set keeps
+// the one in use.
+TEST_F(EncoderInitTest, QpRangeChangedWhileEncoding) {
+  const int kWidth = 320;
+  const int kHeight = 192;
+  SEncParamExt param;
+  encoder_->GetDefaultParams(&param);
+  param.iUsageType = CAMERA_VIDEO_REAL_TIME;
+  param.iPicWidth = kWidth;
+  param.iPicHeight = kHeight;
+  param.fMaxFrameRate = 30.0f;
+  param.iSpatialLayerNum = 1;
+  param.iTemporalLayerNum = 2;
+  param.iRCMode = RC_BITRATE_MODE;
+  param.iTargetBitrate = 300000;
+  param.bEnableFrameSkip = false;
+  param.bEnableSceneChangeDetect = false; // it would insert an IDR of its own
+  param.iMinQp = 20;
+  param.iMaxQp = 30;
+  param.sSpatialLayers[0].iVideoWidth = kWidth;
+  param.sSpatialLayers[0].iVideoHeight = kHeight;
+  param.sSpatialLayers[0].fFrameRate = param.fMaxFrameRate;
+  param.sSpatialLayers[0].iSpatialBitrate = param.iTargetBitrate;
+  ASSERT_EQ(0, encoder_->InitializeExt(&param));
+
+  int frameSize = kWidth * kHeight * 3 / 2;
+  BufferedData buf;
+  buf.SetLength(frameSize);
+  ASSERT_EQ(buf.Length(), (size_t)frameSize);
+
+  SSourcePicture pic;
+  memset(&pic, 0, sizeof(SSourcePicture));
+  pic.iPicWidth = kWidth;
+  pic.iPicHeight = kHeight;
+  pic.iColorFormat = videoFormatI420;
+  pic.iStride[0] = kWidth;
+  pic.iStride[1] = pic.iStride[2] = kWidth >> 1;
+  pic.pData[0] = buf.data();
+  pic.pData[1] = pic.pData[0] + kWidth * kHeight;
+  pic.pData[2] = pic.pData[1] + (kWidth * kHeight >> 2);
+  GeneratePattern(pic.pData[0], pic.iStride[0], pic.pData[1], pic.iStride[1],
+                  pic.pData[2], pic.iStride[2], kWidth, kHeight);
+
+  // {iMinQp, iMaxQp} passed in, and the range expected to be in use after it;
+  // the temporal layer above the base one may go 2 higher
+  const int kRange[4][4] = {
+    {20, 30, 20, 30}, // as initialized
+    {40, 45, 40, 45},
+    {0, 51, 40, 45},  // not set: kept
+    {12, 14, 12, 14}
+  };
+  int frame = 0;
+  for (int step = 0; step < 4; ++step) {
+    if (step > 0) {
+      param.iMinQp = kRange[step][0];
+      param.iMaxQp = kRange[step][1];
+      ASSERT_EQ(0, encoder_->SetOption(ENCODER_OPTION_SVC_ENCODE_PARAM_EXT, &param));
+    }
+    for (int i = 0; i < 6; ++i, ++frame) {
+      for (int k = 0; k < kWidth * kHeight; k += 7) {
+        pic.pData[0][k] = (unsigned char)(pic.pData[0][k] + 31 * (frame + 1));
+      }
+      pic.uiTimeStamp = frame * 33;
+      SFrameBSInfo info;
+      memset(&info, 0, sizeof(SFrameBSInfo));
+      ASSERT_EQ(0, encoder_->EncodeFrame(&pic, &info)) << "frame " << frame;
+      ASSERT_NE(videoFrameTypeSkip, info.eFrameType) << "frame " << frame;
+      if (frame > 0) {
+        EXPECT_EQ(videoFrameTypeP, info.eFrameType) << "frame " << frame;
+      }
+      SEncoderStatistics stat;
+      memset(&stat, 0, sizeof(stat));
+      ASSERT_EQ(0, encoder_->GetOption(ENCODER_OPTION_GET_STATISTICS, &stat));
+      EXPECT_GE((int)stat.uiAverageFrameQP, kRange[step][2]) << "step " << step << " frame " << frame;
+      EXPECT_LE((int)stat.uiAverageFrameQP, kRange[step][3] + 2) << "step " << step << " frame " << frame;
+    }
+  }
+  ASSERT_EQ(0, encoder_->Uninitialize());
+}
+
 // Two encoders in one process with different thread numbers. Each has a thread
 // pool of its own, so both keep encoding with their own slice threads, and
 // closing one of them must not disturb the other.

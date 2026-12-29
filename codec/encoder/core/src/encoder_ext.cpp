@@ -4199,6 +4199,13 @@ int32_t WelsEncoderParamAdjust (sWelsEncCtx** ppCtx, SWelsSvcCodingParam* pNewPa
 
   if (NULL == ppCtx || NULL == *ppCtx || NULL == pNewParam) return 1;
 
+  // QP range: unless both bounds are set the range in use is kept, a caller that leaves them at the defaults does not
+  // mean to change it
+  if (pNewParam->iMinQp <= 0 || pNewParam->iMaxQp <= 0) {
+    pNewParam->iMinQp = (*ppCtx)->pSvcParam->iMinQp;
+    pNewParam->iMaxQp = (*ppCtx)->pSvcParam->iMaxQp;
+  }
+
   /* Check validation in new parameters */
   iReturn = ParamValidationExt (& (*ppCtx)->sLogCtx, pNewParam);
   if (iReturn != ENC_RETURN_SUCCESS) return iReturn;
@@ -4450,6 +4457,13 @@ int32_t WelsEncoderParamAdjust (sWelsEncCtx** ppCtx, SWelsSvcCodingParam* pNewPa
     pOldParam->iTargetBitrate   =
       pNewParam->iTargetBitrate;                    // overall target bitrate introduced in RC module
     pOldParam->iPaddingFlag     = pNewParam->iPaddingFlag;
+    if (pOldParam->iMinQp != pNewParam->iMinQp || pOldParam->iMaxQp != pNewParam->iMaxQp) {
+      WelsLog (& (*ppCtx)->sLogCtx, WELS_LOG_INFO, "WelsEncoderParamAdjust(), QP range changed from (%d,%d) to (%d,%d)",
+               pOldParam->iMinQp, pOldParam->iMaxQp, pNewParam->iMinQp, pNewParam->iMaxQp);
+      pOldParam->iMinQp         = pNewParam->iMinQp;
+      pOldParam->iMaxQp         = pNewParam->iMaxQp;
+      WelsRcUpdateQpRange (*ppCtx);     // takes effect from the next frame, no IDR needed
+    }
 
     /* Layer definition */
     pOldParam->bPrefixNalAddingCtrl = pNewParam->bPrefixNalAddingCtrl;

@@ -1565,6 +1565,27 @@ void  WelsRcInitFuncPointers (sWelsEncCtx* pEncCtx, RC_MODES iRcMode) {
   }
 }
 
+// iMinQp/iMaxQp changed at run time: refresh the copies rate control keeps for each layer
+void WelsRcUpdateQpRange (sWelsEncCtx* pEncCtx) {
+  SWelsSvcCodingParam* pParam = pEncCtx->pSvcParam;
+  if (NULL == pEncCtx->pWelsSvcRc)
+    return;
+  for (int32_t j = 0; j < pParam->iSpatialLayerNum; j++) {
+    SWelsSvcRc* pWelsSvcRc = &pEncCtx->pWelsSvcRc[j];
+    SRCTemporal* pTOverRc = pWelsSvcRc->pTemporalOverRc;
+    const int32_t kiHighestTid = pParam->sDependencyLayers[j].iHighestTemporalId;
+
+    pWelsSvcRc->iMinQp = pParam->iMinQp;
+    pWelsSvcRc->iMaxQp = pParam->iMaxQp;
+    if (NULL == pTOverRc)
+      continue;
+    for (int32_t n = 0; n <= kiHighestTid; n++) {
+      pTOverRc[n].iMinQp = WELS_CLIP3 (pWelsSvcRc->iMinQp + (n << 1), 0, 51);
+      pTOverRc[n].iMaxQp = WELS_CLIP3 (pWelsSvcRc->iMaxQp + (n << 1), pTOverRc[n].iMinQp, 51);
+    }
+  }
+}
+
 void  WelsRcInitModule (sWelsEncCtx* pEncCtx, RC_MODES iRcMode) {
   WelsRcInitFuncPointers (pEncCtx, iRcMode);
   RcInitSequenceParameter (pEncCtx);
